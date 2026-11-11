@@ -1,0 +1,30 @@
+"""Deterministic, offline embedding: hashed bag-of-words ("hashing trick")."""
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+
+from domain.interfaces import AbstractEmbeddingService
+
+_TOKEN = re.compile(r"[a-z0-9]+")
+
+
+class FakeEmbeddingService(AbstractEmbeddingService):
+    def __init__(self, dimensions: int = 256) -> None:
+        if dimensions < 1:
+            raise ValueError("dimensions must be >= 1")
+        self._dim = dimensions
+
+    def embed(self, text: str) -> tuple[float, ...]:
+        vec = [0.0] * self._dim
+        for token in _TOKEN.findall(text.lower()):
+            # md5 (not built-in hash(): that is salted per process -> non-deterministic)
+            digest = hashlib.md5(token.encode()).digest()
+            bucket = int.from_bytes(digest[:4], "big") % self._dim
+            sign = 1.0 if digest[4] & 1 else -1.0
+            vec[bucket] += sign
+        norm = math.sqrt(sum(v * v for v in vec))
+        if norm == 0.0:
+            return tuple(vec)
+        return tuple(v / norm for v in vec)
