@@ -61,7 +61,7 @@ python -m eval.run_eval           # offline fakes: measures the pipeline contrac
 python -m eval.run_eval --real    # real adapters: measures model quality
 ```
 
-Current offline numbers on the 13 labeled cases: retrieval hit rate 100%, refusal accuracy 100%, false refusals 0%. Those numbers verify the contract (chunking, threshold, refusal), not model quality — the report says so, and `--real` exists to get the honest model numbers.
+Current offline numbers on the 19 labeled cases: retrieval hit rate 100%, refusal accuracy 100%, false refusals 0%. Those numbers verify the contract (chunking, threshold, refusal), not model quality — the report says so, and `--real` exists to get the honest model numbers.
 
 ## Run the tests
 
