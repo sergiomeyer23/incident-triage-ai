@@ -24,3 +24,14 @@ class AbstractDocumentRepository(ABC):
     @abstractmethod
     def search(self, query_vector: Sequence[float], top_k: int) -> list[ScoredChunk]:
         """Best chunks first, ranked by similarity."""
+
+
+class AbstractAnswerGenerator(ABC):
+    @abstractmethod
+    def generate(self, query_text: str, citations: Sequence[ScoredChunk]) -> str:
+        """Write an answer using ONLY the cited chunks.
+
+        Every claim must carry a citation marker like [document_id#index].
+        Implementations must never be called with empty citations: refusing
+        is the domain's job, not the model's.
+        """

@@ -16,10 +16,12 @@ That one rule drives the whole design. In operations, a confident wrong answer i
 Hexagonal, deliberately boring:
 
 - `domain/` — pure domain objects and ports. No framework, database, or model-API imports allowed here. `TriageAnswer` enforces the grounded-or-refuse rule in the type itself.
-- `adapters/` — implementations of the ports. Right now these are deterministic in-memory fakes: a hashed bag-of-words embedding (the hashing trick, MD5-based so results are stable across processes) and a brute-force cosine repository with deterministic tie-breaking.
-- `tests/` — 14 tests covering chunking, embedding determinism, cosine similarity, repository behavior, and the refusal path.
+- `application/` — the triage service that orchestrates ingestion and answering, and enforces the contract in code (below).
+- `adapters/` — implementations of the ports: deterministic in-memory fakes (hashed bag-of-words embedding, brute-force cosine repository) and real adapters for any OpenAI-compatible API, standard library only.
+- `eval/` — labeled evaluation cases and the harness that measures retrieval and refusal behavior.
+- `tests/` — 23 tests covering chunking, embedding determinism, cosine similarity, repository behavior, the refusal path, the generator guardrails, and the eval harness itself.
 
-The fakes are not placeholders for show. They make the whole pipeline testable offline, with zero API keys and fully reproducible results, before any real model is plugged in.
+The fakes are not placeholders for show. They make the whole pipeline testable offline, with zero API keys and fully reproducible results. The real adapters plug into the same ports when you want model quality instead of determinism.
 
 ## Reliability decisions
 
@@ -27,6 +29,39 @@ The fakes are not placeholders for show. They make the whole pipeline testable o
 - **Traceable evidence.** Every chunk knows its source document and position, so any answer can be audited back to the exact runbook paragraph.
 - **Determinism first.** Embeddings and ranking are deterministic, so a failing case can be reproduced exactly instead of shrugged off as model variance.
 - **Validation at the boundary.** Empty chunks, empty queries, and invalid parameters fail fast in the domain constructors.
+- **The model never decides whether it was grounded.** The generator is only called when evidence survived the threshold — no evidence, no model call, explicit refusal. And a generated answer that carries no valid citation marker is rejected and replaced by the refusal. Both rules are enforced in the application service and covered by tests, not left to prompt wording.
+
+## Try it
+
+Offline, on the deterministic fakes, against the example runbooks:
+
+```bash
+python -m cli ask "postgres primary unreachable, what do I check before promoting the replica?"
+python -m cli ask "how do I request vacation days?"   # refuses, exit code 2
+```
+
+With real models through any OpenAI-compatible API (OpenAI, OpenRouter, a local server):
+
+```bash
+export TRIAGE_API_KEY=...
+export TRIAGE_BASE_URL=https://api.openai.com/v1   # optional
+export TRIAGE_EMBEDDING_MODEL=text-embedding-3-small  # optional
+export TRIAGE_CHAT_MODEL=gpt-4o-mini               # optional
+python -m cli ask "redis memory full, evictions spiking" --real
+```
+
+Point `--runbooks` at a folder of your own `.md` runbooks.
+
+## Evaluation
+
+`eval/cases.json` holds labeled cases: questions with an expected source document, and questions where the correct behavior is refusal. The harness measures retrieval hit rate, refusal accuracy, and false refusal rate, and writes `eval/REPORT.md`:
+
+```bash
+python -m eval.run_eval           # offline fakes: measures the pipeline contract
+python -m eval.run_eval --real    # real adapters: measures model quality
+```
+
+Current offline numbers on the 13 labeled cases: retrieval hit rate 100%, refusal accuracy 100%, false refusals 0%. Those numbers verify the contract (chunking, threshold, refusal), not model quality — the report says so, and `--real` exists to get the honest model numbers.
 
 ## Run the tests
 
@@ -39,14 +74,9 @@ No other dependencies. Python 3.10+.
 
 ## Status
 
-Early foundation. What exists today is the domain core, the ports, the deterministic fakes, and the test suite. What does not exist yet, on purpose and in this order:
+Working end to end: domain core, ports, deterministic fakes, real OpenAI-compatible embedding and answer adapters, CLI, and an evaluation harness with labeled cases. The reliability contract was fixed and tested before any model got a chance to break it, and the guardrails (no evidence, no model call; uncited answer, rejected) hold regardless of which model sits behind the ports.
 
-- A real embedding adapter behind the existing port
-- An LLM answer layer constrained to the retrieved citations
-- An evaluation harness with labeled incident cases, measuring groundedness and refusal correctness
-- A CLI/API surface
-
-The point of building it in this order: the reliability contract is fixed and tested before any model gets a chance to break it.
+Next, in order: a persistent repository adapter (the in-memory one re-ingests on every run), a larger labeled eval set from real incidents, and an HTTP surface if a team actually needs one.
 
 ## License
 
