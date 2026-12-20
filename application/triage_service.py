@@ -4,12 +4,14 @@ The reliability contract lives here, in code, not in a prompt:
 - The generator is only called when runbook evidence survived the score
   threshold. No evidence -> explicit refusal, model never invoked.
 - A generated answer that does not cite at least one of the retrieved
-  chunks is rejected and replaced by the refusal. The model does not get
-  the final word on whether it was grounded.
+  chunks is rejected and replaced by the refusal. Recognizable citation
+  markers for unretrieved chunks are also rejected. This checks citation
+  membership, not whether every claim is supported by its cited text.
 """
 from __future__ import annotations
 
 import dataclasses
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -23,6 +25,10 @@ from domain.models import RunbookDocument, TriageAnswer, TriageQuery
 REFUSAL = "No runbook evidence found. Escalate to a human; do not guess."
 UNCITED_REFUSAL = (
     "Generated answer carried no valid citation and was rejected. "
+    "Escalate to a human; do not guess."
+)
+UNRETRIEVED_CITATION_REFUSAL = (
+    "Generated answer cited an unretrieved chunk and was rejected. "
     "Escalate to a human; do not guess."
 )
 
@@ -75,5 +81,15 @@ class TriageService:
                 answer=answer,
                 generated_text=None,
                 rejection_reason=UNCITED_REFUSAL,
+            )
+        # Recognize the prompt's [document_id#index] format. Match exact
+        # retrieved markers first, including existing nonstandard IDs.
+        known = "|".join(re.escape(m) for m in sorted(cited_ids, key=len, reverse=True))
+        markers = set(re.findall(rf"{known}|\[[^\[\]\r\n]+#[0-9]+\]", generated))
+        if markers - cited_ids:
+            return TriageResult(
+                answer=answer,
+                generated_text=None,
+                rejection_reason=UNRETRIEVED_CITATION_REFUSAL,
             )
         return TriageResult(answer=answer, generated_text=generated)

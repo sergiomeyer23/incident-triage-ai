@@ -65,3 +65,62 @@ def test_without_generator_returns_citations_only(service_factory):
     assert result.is_grounded
     assert result.generated_text is None
     assert result.answer.citations[0].chunk.document_id == "db-failover"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Check the replica [db-failover#0]. Another detail [other#42].",
+        "Another detail [other#42]. Check the replica [db-failover#0].",
+        "Check the replica [db-failover#0]. Another detail [db-failover#42].",
+    ],
+)
+def test_unknown_citation_rejects_mixed_generation(service_factory, reply):
+    gen = RecordingGenerator(reply)
+    result = service_factory(gen).ask("postgres primary unreachable, promote replica?")
+    assert gen.calls == 1
+    assert not result.is_grounded
+    assert result.generated_text is None
+    assert result.rejection_reason is not None
+
+
+@pytest.mark.parametrize(
+    "reply, expected_grounded",
+    [
+        ("Promote the replica [db-failover#0].", True),
+        ("Check lag [db-failover#0]. Promote the replica [db-failover#0].", True),
+        ("[Optional note] Check the replica [db-failover#0].", True),
+        ("Another detail [other#42].", False),
+        ("No citation.", False),
+    ],
+)
+def test_marker_membership_controls(service_factory, reply, expected_grounded):
+    gen = RecordingGenerator(reply)
+    result = service_factory(gen).ask("postgres primary unreachable, promote replica?")
+    assert gen.calls == 1
+    assert result.is_grounded is expected_grounded
+    assert (result.generated_text is not None) is expected_grounded
+
+
+def test_multiple_distinct_retrieved_markers_are_accepted():
+    gen = RecordingGenerator("Check both runbooks [db-failover#0] [db-replica#0].")
+    service = TriageService(FakeEmbeddingService(), FakeDocumentRepository(), gen)
+    service.ingest(RUNBOOK)
+    service.ingest(RunbookDocument("db-replica", RUNBOOK.title, RUNBOOK.body))
+    result = service.ask("postgres primary unreachable, promote replica?")
+    assert {c.chunk.chunk_id for c in result.answer.citations} == {
+        "db-failover#0", "db-replica#0"
+    }
+    assert gen.calls == 1
+    assert result.is_grounded
+    assert result.generated_text == gen.reply
+
+
+def test_exact_nonstandard_retrieved_id_still_accepted():
+    gen = RecordingGenerator("Check the replica [db[failover#0].")
+    service = TriageService(FakeEmbeddingService(), FakeDocumentRepository(), gen)
+    service.ingest(RunbookDocument("db[failover", RUNBOOK.title, RUNBOOK.body))
+    result = service.ask("postgres primary unreachable, promote replica?")
+    assert gen.calls == 1
+    assert result.is_grounded
+    assert result.generated_text == gen.reply
