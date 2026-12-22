@@ -65,3 +65,23 @@ def test_without_generator_returns_citations_only(service_factory):
     assert result.is_grounded
     assert result.generated_text is None
     assert result.answer.citations[0].chunk.document_id == "db-failover"
+
+
+def test_unsupported_claim_is_rejected_even_with_valid_citation():
+    from adapters.claim_verifier import DeterministicClaimVerifier
+
+    gen = RecordingGenerator(
+        "Promote the replica even if replication lag is above zero "
+        "[db-failover#0]."
+    )
+    service = TriageService(
+        FakeEmbeddingService(),
+        FakeDocumentRepository(),
+        generator=gen,
+        verifier=DeterministicClaimVerifier(),
+    )
+    service.ingest(RUNBOOK)
+    result = service.ask("postgres primary unreachable, promote replica?")
+    assert not result.is_grounded
+    assert result.generated_text is None
+    assert "do not match" in result.rejection_reason

@@ -7,7 +7,8 @@
 Without --real it runs fully offline on the deterministic fakes and prints
 the retrieved evidence. With --real it embeds and generates through any
 OpenAI-compatible API; the generated answer is rejected if it carries no
-valid citation.
+valid citation, or if the independent claim verifier judges that its
+claims do not match the chunks it cites.
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ def build_service(real: bool, runbooks: Path) -> TriageService:
     if real:
         from adapters.openai_compatible import (
             OpenAICompatibleAnswerGenerator,
+            OpenAICompatibleClaimVerifier,
             OpenAICompatibleEmbeddingService,
         )
 
@@ -34,6 +36,7 @@ def build_service(real: bool, runbooks: Path) -> TriageService:
             OpenAICompatibleEmbeddingService(),
             FakeDocumentRepository(),
             generator=OpenAICompatibleAnswerGenerator(),
+            verifier=OpenAICompatibleClaimVerifier(),
         )
     else:
         service = TriageService(FakeEmbeddingService(), FakeDocumentRepository())

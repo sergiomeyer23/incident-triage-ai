@@ -19,7 +19,7 @@ Hexagonal, deliberately boring:
 - `application/` — the triage service that orchestrates ingestion and answering, and enforces the contract in code (below).
 - `adapters/` — implementations of the ports: deterministic in-memory fakes (hashed bag-of-words embedding, brute-force cosine repository) and real adapters for any OpenAI-compatible API, standard library only.
 - `eval/` — labeled evaluation cases and the harness that measures retrieval and refusal behavior.
-- `tests/` — 23 tests covering chunking, embedding determinism, cosine similarity, repository behavior, the refusal path, the generator guardrails, and the eval harness itself.
+- `tests/` — 32 tests covering chunking, embedding determinism, cosine similarity, repository behavior, the refusal path, the generator guardrails, claim verification, and the eval harness itself.
 
 The fakes are not placeholders for show. They make the whole pipeline testable offline, with zero API keys and fully reproducible results. The real adapters plug into the same ports when you want model quality instead of determinism.
 
@@ -30,6 +30,7 @@ The fakes are not placeholders for show. They make the whole pipeline testable o
 - **Determinism first.** Embeddings and ranking are deterministic, so a failing case can be reproduced exactly instead of shrugged off as model variance.
 - **Validation at the boundary.** Empty chunks, empty queries, and invalid parameters fail fast in the domain constructors.
 - **The model never decides whether it was grounded.** The generator is only called when evidence survived the threshold — no evidence, no model call, explicit refusal. And a generated answer that carries no valid citation marker is rejected and replaced by the refusal. Both rules are enforced in the application service and covered by tests, not left to prompt wording.
+- **A citation is not proof.** A marker only proves a chunk exists, so a claim verifier checks the claim next to the marker against that chunk and fails closed: flipped conditions, negated instructions, affirmed prohibitions, dismissed requirements, reversed order and invented steps are rejected even with the correct citation. Offline this is a deterministic guardrail; with `--real` an independent LLM judge (separate call, separate prompt, temperature 0, unparseable verdict = unsupported) sits behind the same port.
 
 ## Try it
 
@@ -63,6 +64,8 @@ python -m eval.run_eval --real    # real adapters: measures model quality
 
 Current offline numbers on the 19 labeled cases: retrieval hit rate 100%, refusal accuracy 100%, false refusals 0%. Those numbers verify the contract (chunking, threshold, refusal), not model quality — the report says so, and `--real` exists to get the honest model numbers.
 
+A second set, `eval/claim_cases.json`, keeps the citation fixed and flips the claim: 12 cases where supported answers restate the runbook and unsupported ones invert its condition, action or order, or invent a step, while keeping the citation marker. The claim verifier accepts the supported ones and rejects the unsupported ones, 12/12 offline. Honest limit: the deterministic verifier is a guardrail, not semantic proof — a paraphrase that flips meaning with fresh vocabulary can pass it, which is why `--real` wires the independent LLM judge behind the same port.
+
 ## Run the tests
 
 ```bash
@@ -74,7 +77,7 @@ No other dependencies. Python 3.10+.
 
 ## Status
 
-Working end to end: domain core, ports, deterministic fakes, real OpenAI-compatible embedding and answer adapters, CLI, and an evaluation harness with labeled cases. The reliability contract was fixed and tested before any model got a chance to break it, and the guardrails (no evidence, no model call; uncited answer, rejected) hold regardless of which model sits behind the ports.
+Working end to end: domain core, ports, deterministic fakes, real OpenAI-compatible embedding, answer and claim-verifier adapters, CLI, and an evaluation harness with labeled cases. The reliability contract was fixed and tested before any model got a chance to break it, and the guardrails (no evidence, no model call; uncited answer, rejected; cited-but-unsupported answer, rejected) hold regardless of which model sits behind the ports.
 
 Next, in order: a persistent repository adapter (the in-memory one re-ingests on every run), a larger labeled eval set from real incidents, and an HTTP surface if a team actually needs one.
 
