@@ -4,7 +4,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Sequence
 
-from domain.models import DocumentChunk, RunbookDocument, ScoredChunk
+from domain.models import ClaimVerdict, DocumentChunk, RunbookDocument, ScoredChunk
 
 
 class AbstractEmbeddingService(ABC):
@@ -34,4 +34,14 @@ class AbstractAnswerGenerator(ABC):
         Every claim must carry a citation marker like [document_id#index].
         Implementations must never be called with empty citations: refusing
         is the domain's job, not the model's.
+        """
+
+
+class AbstractClaimVerifier(ABC):
+    @abstractmethod
+    def verify(self, answer_text: str, citations: Sequence[ScoredChunk]) -> ClaimVerdict:
+        """Check each claim in `answer_text` against the chunks it cites.
+
+        Must fail closed: anything it cannot confirm as supported comes
+        back unsupported, so the service refuses instead of guessing.
         """

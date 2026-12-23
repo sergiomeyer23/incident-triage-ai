@@ -86,3 +86,14 @@ class TriageAnswer:
         if not kept:
             return cls(query, (), "No runbook evidence found. Escalate to a human; do not guess.")
         return cls(query, kept, None)
+
+
+@dataclass(frozen=True)
+class ClaimVerdict:
+    """Whether an answer's claims are supported by the chunks it cites.
+
+    A citation marker proves a chunk exists. This verdict is the second,
+    separate check: the claim next to the marker must match that chunk.
+    """
+    supported: bool
+    reason: str

@@ -67,6 +67,26 @@ def test_without_generator_returns_citations_only(service_factory):
     assert result.answer.citations[0].chunk.document_id == "db-failover"
 
 
+def test_unsupported_claim_is_rejected_even_with_valid_citation():
+    from adapters.claim_verifier import DeterministicClaimVerifier
+
+    gen = RecordingGenerator(
+        "Promote the replica even if replication lag is above zero "
+        "[db-failover#0]."
+    )
+    service = TriageService(
+        FakeEmbeddingService(),
+        FakeDocumentRepository(),
+        generator=gen,
+        verifier=DeterministicClaimVerifier(),
+    )
+    service.ingest(RUNBOOK)
+    result = service.ask("postgres primary unreachable, promote replica?")
+    assert not result.is_grounded
+    assert result.generated_text is None
+    assert "do not match" in result.rejection_reason
+
+
 @pytest.mark.parametrize(
     "reply",
     [
@@ -124,3 +144,19 @@ def test_exact_nonstandard_retrieved_id_still_accepted():
     assert gen.calls == 1
     assert result.is_grounded
     assert result.generated_text == gen.reply
+
+
+def test_mixed_markers_rejected_before_claim_verification():
+    from unittest.mock import Mock
+
+    verifier = Mock()
+    generator = RecordingGenerator("Check lag [db-failover#0] [other#42].")
+    service = TriageService(
+        FakeEmbeddingService(), FakeDocumentRepository(), generator, verifier=verifier
+    )
+    service.ingest(RUNBOOK)
+    result = service.ask("postgres primary unreachable, promote replica?")
+    verifier.verify.assert_not_called()
+    assert not result.is_grounded
+    assert result.generated_text is None
+    assert "unretrieved" in result.rejection_reason

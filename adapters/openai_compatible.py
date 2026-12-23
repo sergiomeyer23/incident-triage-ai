@@ -6,6 +6,7 @@ Configuration comes from the environment, never from code:
 - TRIAGE_BASE_URL   (default https://api.openai.com/v1)
 - TRIAGE_EMBEDDING_MODEL (default text-embedding-3-small)
 - TRIAGE_CHAT_MODEL      (default gpt-4o-mini)
+- TRIAGE_VERIFIER_MODEL  (default: TRIAGE_CHAT_MODEL)
 """
 from __future__ import annotations
 
@@ -14,8 +15,12 @@ import os
 import urllib.request
 from typing import Callable, Optional, Sequence
 
-from domain.interfaces import AbstractAnswerGenerator, AbstractEmbeddingService
-from domain.models import ScoredChunk
+from domain.interfaces import (
+    AbstractAnswerGenerator,
+    AbstractClaimVerifier,
+    AbstractEmbeddingService,
+)
+from domain.models import ClaimVerdict, ScoredChunk
 
 Transport = Callable[[str, dict, dict], dict]
 
@@ -116,3 +121,78 @@ class OpenAICompatibleAnswerGenerator(AbstractAnswerGenerator):
             },
         )
         return data["choices"][0]["message"]["content"].strip()
+
+
+VERIFIER_SYSTEM_PROMPT = (
+    "You are an independent claim verifier for incident triage answers. "
+    "You did not write the answer. For each claim in the answer, check it "
+    "against ONLY the cited evidence chunks. A claim is supported only if "
+    "the evidence states it or directly implies it, with the same "
+    "conditions, order and polarity. Flipped conditions, negated "
+    "instructions, invented steps and reversed order are unsupported, "
+    "even when the citation marker is correct. Reply with JSON only: "
+    '{"supported": true|false, "reason": "<one short sentence>"}. '
+    "When in doubt, answer false."
+)
+
+
+class OpenAICompatibleClaimVerifier(AbstractClaimVerifier):
+    """Independent LLM judge behind the claim-verifier port.
+
+    Separate call, separate prompt, temperature 0, and fail-closed:
+    an unparseable or malformed verdict counts as unsupported, so the
+    service refuses rather than trusting a broken judge.
+    """
+
+    def __init__(
+        self,
+        model: Optional[str] = None,
+        client: Optional[_OpenAICompatibleClient] = None,
+        **client_kwargs,
+    ) -> None:
+        self._model = (
+            model
+            or os.environ.get("TRIAGE_VERIFIER_MODEL")
+            or os.environ.get("TRIAGE_CHAT_MODEL", "gpt-4o-mini")
+        )
+        self._client = client or _OpenAICompatibleClient(**client_kwargs)
+
+    def verify(
+        self, answer_text: str, citations: Sequence[ScoredChunk]
+    ) -> ClaimVerdict:
+        if not citations:
+            return ClaimVerdict(False, "no citations to verify against")
+        evidence = "\n\n".join(
+            f"[{c.chunk.chunk_id}]\n{c.chunk.text}" for c in citations
+        )
+        data = self._client.post(
+            "/chat/completions",
+            {
+                "model": self._model,
+                "temperature": 0,
+                "messages": [
+                    {"role": "system", "content": VERIFIER_SYSTEM_PROMPT},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Evidence:\n{evidence}\n\n"
+                            f"Answer to verify:\n{answer_text}"
+                        ),
+                    },
+                ],
+            },
+        )
+        try:
+            content = data["choices"][0]["message"]["content"].strip()
+            verdict = json.loads(content)
+            supported = verdict["supported"]
+            reason = str(verdict.get("reason", "")).strip()
+            if not isinstance(supported, bool):
+                raise ValueError("supported is not a boolean")
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            return ClaimVerdict(
+                False, f"verifier reply unusable ({exc}); failing closed"
+            )
+        return ClaimVerdict(
+            supported, reason or ("supported" if supported else "unsupported")
+        )

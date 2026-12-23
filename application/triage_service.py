@@ -4,9 +4,12 @@ The reliability contract lives here, in code, not in a prompt:
 - The generator is only called when runbook evidence survived the score
   threshold. No evidence -> explicit refusal, model never invoked.
 - A generated answer that does not cite at least one of the retrieved
-  chunks is rejected and replaced by the refusal. Recognizable citation
-  markers for unretrieved chunks are also rejected. This checks citation
-  membership, not whether every claim is supported by its cited text.
+  chunks is rejected and replaced by the refusal. The model does not get
+  the final word on whether it was grounded. Reject additional markers
+  for unretrieved chunks before optional claim verification.
+- When a claim verifier is wired, a cited answer whose claims do not
+  match the cited chunks is also rejected. A marker proves a chunk
+  exists; the verifier checks the claim next to it.
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ from typing import Optional
 
 from domain.interfaces import (
     AbstractAnswerGenerator,
+    AbstractClaimVerifier,
     AbstractDocumentRepository,
     AbstractEmbeddingService,
 )
@@ -30,6 +34,10 @@ UNCITED_REFUSAL = (
 UNRETRIEVED_CITATION_REFUSAL = (
     "Generated answer cited an unretrieved chunk and was rejected. "
     "Escalate to a human; do not guess."
+)
+UNSUPPORTED_REFUSAL = (
+    "Generated answer cited evidence its claims do not match and was "
+    "rejected. Escalate to a human; do not guess."
 )
 
 
@@ -50,10 +58,12 @@ class TriageService:
         embedder: AbstractEmbeddingService,
         repository: AbstractDocumentRepository,
         generator: Optional[AbstractAnswerGenerator] = None,
+        verifier: Optional[AbstractClaimVerifier] = None,
     ) -> None:
         self._embedder = embedder
         self._repository = repository
         self._generator = generator
+        self._verifier = verifier
 
     def ingest(self, document: RunbookDocument, max_chars: int = 400) -> int:
         """Chunk, embed, and store a runbook. Returns the chunk count."""
@@ -92,4 +102,12 @@ class TriageService:
                 generated_text=None,
                 rejection_reason=UNRETRIEVED_CITATION_REFUSAL,
             )
+        if self._verifier is not None:
+            verdict = self._verifier.verify(generated, answer.citations)
+            if not verdict.supported:
+                return TriageResult(
+                    answer=answer,
+                    generated_text=None,
+                    rejection_reason=f"{UNSUPPORTED_REFUSAL} ({verdict.reason})",
+                )
         return TriageResult(answer=answer, generated_text=generated)

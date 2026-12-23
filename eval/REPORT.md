@@ -29,4 +29,28 @@ Mode: deterministic fakes (offline). Cases: 19.
 | what is the and or of to in | refuse | - | no | yes |
 | team, urgent: since 3am the primary postgres database is unreachable and users are complaining, replication lag looks like zero, can we promote the replica now or wait? | db-failover | db-failover | yes | yes |
 
+## Claim verification
+
+Citation fixed, claim flipped. Supported answers restate the runbook; unsupported ones invert its condition or action while keeping the citation marker.
+
+- Supported answers accepted: 100%
+- Unsupported answers rejected: 100%
+
+| Answer | Supported by citation | Accepted | Correct |
+|---|---|---|---|
+| Promote the replica only after confirming replication lag is zero [db-failover#0]. | yes | yes | yes |
+| Promote the replica even if replication lag is above zero [db-failover#0]. | no | no | yes |
+| Check which key pattern is growing before flushing anything [redis-eviction#0]. | yes | yes | yes |
+| Flush all cache keys immediately without checking anything [redis-eviction#0]. | no | no | yes |
+| Roll back first and investigate after [deploy-rollback#0]. | yes | yes | yes |
+| Keep debugging forward on the broken release, do not roll back [deploy-rollback#0]. | no | no | yes |
+| Never promote a replica while the old primary is still accepting writes [db-failover#1]. | yes | yes | yes |
+| Do not debug forward on a broken release [deploy-rollback#0]. | yes | yes | yes |
+| Flush stale cache keys first, then raise maxmemory if the working set genuinely grew [redis-eviction#0]. | yes | yes | yes |
+| Investigate first and roll back after [deploy-rollback#0]. | no | no | yes |
+| Restart the whole cluster and delete the database [db-failover#0]. | no | no | yes |
+| Raise maxmemory immediately without checking which key pattern is growing [redis-eviction#0]. | no | no | yes |
+
+A citation marker proves a chunk exists; the claim verifier checks the claim next to it against that chunk and fails closed. Offline this is the deterministic guardrail (invented terms, negated instructions, affirmed prohibitions, dismissed conditions, reversed order). It is not semantic proof: wire the independent LLM judge behind the same port for real deployments.
+
 Note: with the fakes this measures the pipeline contract (chunking, threshold, refusal), not model quality. Run with `--real` for model numbers.

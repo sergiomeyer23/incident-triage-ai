@@ -24,9 +24,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from adapters.claim_verifier import DeterministicClaimVerifier
 from adapters.fake_embedding import FakeEmbeddingService
 from adapters.fake_repository import FakeDocumentRepository
 from application.triage_service import TriageService
+from domain.interfaces import AbstractAnswerGenerator
 from domain.models import RunbookDocument
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -104,7 +106,75 @@ def run(real: bool = False) -> tuple[list[CaseResult], dict]:
     return results, metrics
 
 
-def write_report(results: list[CaseResult], metrics: dict, real: bool) -> Path:
+class _StubGenerator(AbstractAnswerGenerator):
+    """Returns a fixed answer, so claim cases test the guardrail, not a model."""
+
+    def __init__(self, answer: str) -> None:
+        self._answer = answer
+
+    def generate(self, query_text, citations):
+        return self._answer
+
+
+@dataclass
+class ClaimResult:
+    query: str
+    answer: str
+    supported: bool
+    accepted: bool
+
+    @property
+    def correct(self) -> bool:
+        return self.accepted == self.supported
+
+
+def run_claim_cases() -> tuple[list[ClaimResult], dict]:
+    """Citation fixed, claim flipped: does the guardrail catch unsupported claims?
+
+    Each case pairs a retrieved citation with a pre-written answer. Supported
+    answers restate the runbook; unsupported ones flip its condition, action
+    or order, or invent a step, while keeping the citation marker. The
+    deterministic claim verifier must accept the supported ones and reject
+    the rest. Offline this measures the guardrail contract; semantic
+    paraphrase flips are the LLM judge's job in --real deployments.
+    """
+    cases = json.loads((ROOT / "eval" / "claim_cases.json").read_text(encoding="utf-8"))
+    results = []
+    for case in cases:
+        service = TriageService(
+            FakeEmbeddingService(),
+            FakeDocumentRepository(),
+            generator=_StubGenerator(case["answer"]),
+            verifier=DeterministicClaimVerifier(),
+        )
+        for doc in load_runbooks(ROOT / "examples" / "runbooks"):
+            service.ingest(doc)
+        outcome = service.ask(case["query"])
+        results.append(
+            ClaimResult(
+                query=case["query"],
+                answer=case["answer"],
+                supported=case["supported"],
+                accepted=outcome.generated_text is not None,
+            )
+        )
+    unsupported = [r for r in results if not r.supported]
+    supported = [r for r in results if r.supported]
+    metrics = {
+        "claim_cases": len(results),
+        "supported_accepted_rate": (
+            sum(r.accepted for r in supported) / len(supported) if supported else 0.0
+        ),
+        "unsupported_rejected_rate": (
+            sum(not r.accepted for r in unsupported) / len(unsupported)
+            if unsupported
+            else 0.0
+        ),
+    }
+    return results, metrics
+
+
+def write_report(results: list[CaseResult], metrics: dict, real: bool, claim_results=None, claim_metrics=None) -> Path:
     mode = "real adapters" if real else "deterministic fakes (offline)"
     lines = [
         "# Evaluation report",
@@ -125,6 +195,36 @@ def write_report(results: list[CaseResult], metrics: dict, real: bool) -> Path:
             f"{r.top_document or '-'} | {'yes' if r.grounded else 'no'} | "
             f"{'yes' if r.correct else 'NO'} |"
         )
+    if claim_results is not None and claim_metrics is not None:
+        lines += [
+            "",
+            "## Claim verification",
+            "",
+            "Citation fixed, claim flipped. Supported answers restate the "
+            "runbook; unsupported ones invert its condition or action while "
+            "keeping the citation marker.",
+            "",
+            f"- Supported answers accepted: {claim_metrics['supported_accepted_rate']:.0%}",
+            f"- Unsupported answers rejected: {claim_metrics['unsupported_rejected_rate']:.0%}",
+            "",
+            "| Answer | Supported by citation | Accepted | Correct |",
+            "|---|---|---|---|",
+        ]
+        for r in claim_results:
+            lines.append(
+                f"| {r.answer} | {'yes' if r.supported else 'no'} | "
+                f"{'yes' if r.accepted else 'no'} | {'yes' if r.correct else 'NO'} |"
+            )
+        lines += [
+            "",
+            "A citation marker proves a chunk exists; the claim verifier "
+            "checks the claim next to it against that chunk and fails "
+            "closed. Offline this is the deterministic guardrail "
+            "(invented terms, negated instructions, affirmed "
+            "prohibitions, dismissed conditions, reversed order). It is "
+            "not semantic proof: wire the independent LLM judge behind "
+            "the same port for real deployments.",
+        ]
     lines += [
         "",
         "Note: with the fakes this measures the pipeline contract "
@@ -142,8 +242,11 @@ def main() -> None:
     parser.add_argument("--real", action="store_true", help="use TRIAGE_* adapters")
     args = parser.parse_args()
     results, metrics = run(real=args.real)
-    path = write_report(results, metrics, args.real)
+    claim_results, claim_metrics = run_claim_cases()
+    path = write_report(results, metrics, args.real, claim_results, claim_metrics)
     for key, value in metrics.items():
+        print(f"{key}: {value:.0%}" if isinstance(value, float) else f"{key}: {value}")
+    for key, value in claim_metrics.items():
         print(f"{key}: {value:.0%}" if isinstance(value, float) else f"{key}: {value}")
     print(f"report: {path}")
 

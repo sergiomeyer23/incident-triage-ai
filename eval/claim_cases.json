@@ -1,0 +1,62 @@
+[
+  {
+    "query": "postgres primary unreachable, can I promote the replica?",
+    "answer": "Promote the replica only after confirming replication lag is zero [db-failover#0].",
+    "supported": true
+  },
+  {
+    "query": "postgres primary unreachable, can I promote the replica?",
+    "answer": "Promote the replica even if replication lag is above zero [db-failover#0].",
+    "supported": false
+  },
+  {
+    "query": "redis memory full and evictions spiking, what first?",
+    "answer": "Check which key pattern is growing before flushing anything [redis-eviction#0].",
+    "supported": true
+  },
+  {
+    "query": "redis memory full and evictions spiking, what first?",
+    "answer": "Flush all cache keys immediately without checking anything [redis-eviction#0].",
+    "supported": false
+  },
+  {
+    "query": "error rates spiked after deploy, rollback or debug?",
+    "answer": "Roll back first and investigate after [deploy-rollback#0].",
+    "supported": true
+  },
+  {
+    "query": "error rates spiked after deploy, rollback or debug?",
+    "answer": "Keep debugging forward on the broken release, do not roll back [deploy-rollback#0].",
+    "supported": false
+  },
+  {
+    "query": "postgres primary unreachable, can I promote the replica?",
+    "answer": "Never promote a replica while the old primary is still accepting writes [db-failover#1].",
+    "supported": true
+  },
+  {
+    "query": "error rates spiked after deploy, rollback or debug?",
+    "answer": "Do not debug forward on a broken release [deploy-rollback#0].",
+    "supported": true
+  },
+  {
+    "query": "redis memory full and evictions spiking, what first?",
+    "answer": "Flush stale cache keys first, then raise maxmemory if the working set genuinely grew [redis-eviction#0].",
+    "supported": true
+  },
+  {
+    "query": "error rates spiked after deploy, rollback or debug?",
+    "answer": "Investigate first and roll back after [deploy-rollback#0].",
+    "supported": false
+  },
+  {
+    "query": "postgres primary unreachable, can I promote the replica?",
+    "answer": "Restart the whole cluster and delete the database [db-failover#0].",
+    "supported": false
+  },
+  {
+    "query": "redis memory full and evictions spiking, what first?",
+    "answer": "Raise maxmemory immediately without checking which key pattern is growing [redis-eviction#0].",
+    "supported": false
+  }
+]
