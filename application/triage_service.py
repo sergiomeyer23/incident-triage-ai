@@ -5,7 +5,8 @@ The reliability contract lives here, in code, not in a prompt:
   threshold. No evidence -> explicit refusal, model never invoked.
 - A generated answer that does not cite at least one of the retrieved
   chunks is rejected and replaced by the refusal. The model does not get
-  the final word on whether it was grounded.
+  the final word on whether it was grounded. Reject additional markers
+  for unretrieved chunks before optional claim verification.
 - When a claim verifier is wired, a cited answer whose claims do not
   match the cited chunks is also rejected. A marker proves a chunk
   exists; the verifier checks the claim next to it.
@@ -13,6 +14,7 @@ The reliability contract lives here, in code, not in a prompt:
 from __future__ import annotations
 
 import dataclasses
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -27,6 +29,10 @@ from domain.models import RunbookDocument, TriageAnswer, TriageQuery
 REFUSAL = "No runbook evidence found. Escalate to a human; do not guess."
 UNCITED_REFUSAL = (
     "Generated answer carried no valid citation and was rejected. "
+    "Escalate to a human; do not guess."
+)
+UNRETRIEVED_CITATION_REFUSAL = (
+    "Generated answer cited an unretrieved chunk and was rejected. "
     "Escalate to a human; do not guess."
 )
 UNSUPPORTED_REFUSAL = (
@@ -85,6 +91,16 @@ class TriageService:
                 answer=answer,
                 generated_text=None,
                 rejection_reason=UNCITED_REFUSAL,
+            )
+        # Recognize the prompt's [document_id#index] format. Match exact
+        # retrieved markers first, including existing nonstandard IDs.
+        known = "|".join(re.escape(m) for m in sorted(cited_ids, key=len, reverse=True))
+        markers = set(re.findall(rf"{known}|\[[^\[\]\r\n]+#[0-9]+\]", generated))
+        if markers - cited_ids:
+            return TriageResult(
+                answer=answer,
+                generated_text=None,
+                rejection_reason=UNRETRIEVED_CITATION_REFUSAL,
             )
         if self._verifier is not None:
             verdict = self._verifier.verify(generated, answer.citations)
